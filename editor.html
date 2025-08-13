@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=0">
+<title>Level editor</title>
+<script src="UFX.js"></script>
+<script src="levels.js"></script>
+<script src="world.js"></script>
+<script src="progress.js"></script>
+<script src="thing.js"></script>
+<script src="view.js"></script>
+<canvas id=canvas style="background: black"></canvas>
+<script>
+"use strict"
+let DEBUG = window.location.href.includes("DEBUG")
+let tau = 2 * Math.PI
+let clamp = (x, a, b) => x < a ? a : x > b ? b : x
+// Fixed mod function to behave like in Python.
+let mod = (x, z) => (x % z + z) % z
+// The value equal to x (mod z) that's closest to 0
+let zmod = (x, z) => mod(x + z / 2, z) - z / 2
+// The value equal to x (mod z) that's closest to x0
+let cmod = (x, z, x0) => x0 + zmod(x - x0, z)
+let approach = (x, target, dx) => x < target ? Math.min(x + dx, target) : Math.max(x - dx, target)
+window.onerror = function (error, url, line) {
+	document.body.innerHTML = "<p>Error in: "+url+"<p>line "+line+"<pre>"+error+"</pre>"
+}
+let canvas = document.getElementById("canvas")
+canvas.width = 1600
+canvas.height = 900
+let context = canvas.getContext("2d")
+UFX.maximize.fill(canvas, "aspect")
+UFX.draw.setcontext(context)
+UFX.audio.loadbuffers({
+//	select: "sound/select.ogg",
+})
+function playsound(sname) {
+	UFX.audio.playbuffer(sname, { output: "sfx", gain: 1, })
+}
+UFX.key.init()
+UFX.key.remaparrows(true)
+UFX.key.watchlist = ["tab", "space", "enter", "left", "right", "up", "down", "F1", "1", "2", "3", "esc"]
+UFX.resource.loadwebfonts("Viga", "Bokor")
+let toload = {
+	castle: "img/castle.png",
+	portalclosed: "img/portal-closed.png",
+	portalopen: "img/portal-open.png",
+	sign: "img/sign.png",
+	star0: "img/star0.png",
+	star1: "img/star1.png",
+	star2: "img/star2.png",
+	mushroom0: "img/mushroom0.png",
+	mushroom1: "img/mushroom1.png",
+	mushroom2: "img/mushroom2.png",
+	hazard: "img/hazard.png",
+	gnombert0: "img/gnombert0.png",
+	gnombert1: "img/gnombert1.png",
+}
+for (let stage of ["start", "forest", "ruins", "under", "mountain", "water", "fire", "win"]) {
+	toload[`symbol${stage}`] = `img/symbol-${stage}.png`
+}
+for (let model of [1, 2, 3]) {
+	toload[`up${model}`] = `img/up${model}.png`
+	toload[`down${model}`] = `img/down${model}.png`
+	for (let frame of [0, 1, 2, 3]) {
+		toload[`you${model}run${frame}`] = `img/run${model}-${frame}.png`
+	}
+	for (let frame of [0, 1]) {
+		toload[`balloon${model}${frame}`] = `img/balloon-${model}-${frame}.png`
+	}
+}
+UFX.resource.load(toload)
+UFX.resource.onload = () => {
+}
+UFX.scene.push("load")
+UFX.scene.init({ minups: 10, maxups: 120 })
+UFX.resource.onloading = (f) => {
+	UFX.scenes.load.f = f
+}
+UFX.scenes.load = {
+	f: 0,
+	tdot: 0,
+	think: function (dt) {
+		UFX.pointer.scale = UFX.maximize.scale.LD
+		let pointer = UFX.pointer(canvas)
+		let kstate = UFX.key.state()
+		if (this.f == 1) UFX.scene.swap("edit")
+	},
+	draw: function () {
+		UFX.draw("fs #123 f0")
+	},
+}
+UFX.scenes.edit = {
+	start: function () {
+		world.init("ruins")
+		view.init()
+		view.z = Math.min(1400 / world.D, world.z)
+		this.mode = null
+		this.mx = 0
+		this.my = 0
+		this.seq = []
+	},
+	think: function (dt) {
+		view.x = 0
+		UFX.pointer.scale = UFX.maximize.scale.LD
+		let pointer = UFX.pointer(canvas)
+		let kstate = UFX.key.state()
+		if (pointer.pos !== undefined) {
+			let [vx, vy] = pointer.pos
+			vx *= 1600 / canvas.width
+			vy *= 900 / canvas.height
+			this.mx = Math.round(mod((vx - 800) / view.z, world.D))
+			this.my = -Math.round((vy - 450) / view.z)
+		}
+		if (kstate.down[1]) {
+			this.mode = "ground"
+			this.seq = []
+		}
+		if (kstate.down[2]) {
+			this.mode = "platform"
+			this.seq = []
+		}
+		if (kstate.down.esc) {
+			this.mode = null
+			this.seq = []
+		}
+		if (kstate.down.enter) {
+			let seqstr = "" + this.seq.map(([x, y]) => `[${x},${y}]`)
+			if (this.mode == "ground") {
+				world.setsineground(this.seq)
+				console.log(`groundspec: [${seqstr}],`)
+			}
+			if (this.mode == "platform") {
+				world.platforms.push(makesineplatform(this.seq))
+				console.log(`[${seqstr}],`)
+			}
+			this.mode = null
+			this.seq = []
+		}
+		if (pointer.down) {
+			if (["ground", "platform"].includes(this.mode)) {
+				let mxmin = this.seq.length == 0 ? 0 : this.seq[this.seq.length - 1][0]
+				let mx = this.mx
+				while (mx < mxmin) mx += world.D
+				this.seq.push([mx, this.my])
+			}
+		}
+//		view.think(dt)
+//		world.think(dt, false)
+	},
+	draw: function () {
+		UFX.draw("fs", world.skycolor, "f0")
+		UFX.draw("[ z", canvas.width / 1600, canvas.height / 900)
+			world.draw()
+			UFX.draw("[", view.look(false))
+				for (let j = 0 ; j < 2 ; ++j) {
+					if (this.seq.length >= 2) {
+						UFX.draw("b m", this.seq[0], this.seq.map(p => ["l", p]), "ss silver lw 5 s")
+					}
+					UFX.draw("fs orange", this.seq.map(p => ["b o", p, 10, "f"]))
+					UFX.draw("t", -world.D, 0)
+				}
+			UFX.draw("]")
+			let h = 450 / world.z
+			UFX.draw("[", view.look(false), "fs rgba(255,0,0,0.1) fr", 0, -h, world.R, 2 * h, "]")
+			UFX.draw("[", view.look(true), "fs rgba(0,0,255,0.1) fr", 0, -h, world.R, 2 * h, "]")
+			let texts = [
+				"1: ground",
+				"2: platform",
+				`mode: ${this.mode}`,
+				`seq: ${this.seq.length}`,
+				`${this.mx}, ${this.my}`,
+			]
+			UFX.draw("font 20px~'Viga' tab right bottom fs white ss black lw 2")
+			texts.reverse().forEach((text, j) => {
+				context.strokeText(text, 1590, 890 - 20 * j)
+				context.fillText(text, 1590, 890 - 20 * j)
+			})
+		UFX.draw("]")
+	},
+}
+</script>
+
